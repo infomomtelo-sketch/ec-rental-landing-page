@@ -8,7 +8,7 @@
   <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/site.webmanifest" />
   <meta name="theme-color" content="#1a5632" />
-  <title>Rental Application — EC Rental Property Management</title>
+  <title>Rental Application</title>
   <meta name="robots" content="noindex" />
   <link rel="stylesheet" href="/css/rentals.css" />
 </head>
@@ -41,17 +41,17 @@
         <label>Anything you'd like us to know<textarea name="additional_info" rows="3"></textarea></label>
       </fieldset>
       <fieldset><legend>Sign and submit</legend>
-        <p class="small">We don't ask for your Social Security number here. If we move forward, we'll send you a secure link from our screening partner to complete a credit and background check, and we'll tell you about any screening fee before you pay it.</p>
-        <label class="check"><input type="checkbox" name="consent" required /> I certify the information above is true and complete, and I authorize EC Rental Property Management LLC and its screening partner to verify it, including contacting my employer and current landlord.</label>
+        <p class="small">We don't ask for your Social Security number here. If the landlord moves forward, they will contact you about any credit or background check and any screening fee before you pay it.</p>
+        <label class="check"><input type="checkbox" name="consent" required /> I certify the information above is true and complete, and I authorize the landlord for this home to verify it, including contacting my employer and current landlord.</label>
         <label>Type your full name to sign *<input name="signature_name" required autocomplete="name" /></label>
         <p class="small muted">By submitting you agree to our <a href="/terms">Terms</a> and <a href="/privacy">Privacy Policy</a>.</p>
       </fieldset>
       <p id="formMsg" class="small"></p>
       <button type="submit" class="primary-btn">Submit application</button>
     </form>
-    <div id="doneView" class="done" hidden><h2>Application received</h2><p>Your reference number is <strong id="refNo"></strong>. We'll review it and contact you by email or phone with next steps.</p><p><a href="/listings">Browse more rentals</a></p></div>
+    <div id="doneView" class="done" hidden><h2>Application received</h2><p>Your reference number is <strong id="refNo"></strong>. The landlord will review it and contact you by email or phone with next steps.</p><p><a href="/listings">Browse more rentals</a></p></div>
   </main>
-  <footer class="footer"><p><strong>Equal Housing Opportunity.</strong> EC Rental Property Management LLC does not discriminate on the basis of race, color, religion, sex, gender identity, sexual orientation, national origin, familial status, disability, source of income, or any other class protected by federal, California, or local law.</p><p class="footer-links"><a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></p></footer>
+  <footer class="footer"><p><strong>Equal Housing Opportunity.</strong> Housing providers may not discriminate on the basis of race, color, religion, sex, gender identity, sexual orientation, national origin, familial status, disability, source of income, or any other class protected by federal, California, or local law.</p><p class="footer-links"><a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></p></footer>
   <script src="/js/listing-common.js"></script>
   <script>
     (function() {
@@ -60,7 +60,7 @@
       if (!/^\d+$/.test(id || '')) { summary.textContent = 'Choose a home from our rentals page to apply.'; form.hidden = true; return; }
       document.getElementById('backLink').href = '/listing?id=' + id;
       fetch('/api/public/listings/' + id).then(function(r) { return r.json().then(function(d) { if (!r.ok) throw new Error(d.error || 'Not found'); return d; }); }).then(function(l) {
-        summary.innerHTML = '<strong>' + E.esc(E.address(l)) + '</strong><br>' + E.money(l.rent) + '/mo · ' + l.bedrooms + ' bd · ' + E.baths(l) + ' ba' + (l.application_fee ? ' · Screening fee ' + E.money(l.application_fee) + ', charged only if we proceed to screening' : '');
+        summary.innerHTML = '<strong>' + E.esc(E.address(l)) + '</strong><br>' + E.money(l.rent) + '/mo · ' + l.bedrooms + ' bd · ' + E.baths(l) + ' ba' + (l.application_fee ? ' · Screening fee ' + E.money(l.application_fee) + ', charged only if the landlord proceeds to screening' : '');
       }).catch(function(err) { summary.textContent = err.message; form.hidden = true; });
       form.addEventListener('submit', function(e) {
         e.preventDefault();
