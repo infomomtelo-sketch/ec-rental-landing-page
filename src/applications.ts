@@ -57,7 +57,7 @@ export async function handlePublicApplicationRoutes(request: Request, env: Appli
   const d = parsed.data!;
   const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
   const dup = await env.DB.prepare("SELECT id FROM applications WHERE listing_id = ? AND email = ? AND created_at > ?").bind(listingId, d.email, since).first();
-  if (dup) return json({ success: false, error: "We already received an application from this email for this home today. We'll be in touch." }, 409);
+  if (dup) return json({ success: false, error: "We already received an application from this email for this home today. The landlord will be in touch." }, 409);
   const now = new Date().toISOString();
   const result = await env.DB.prepare(`INSERT INTO applications (listing_id, landlord_user_id, status, screening_status, ${FIELDS.join(", ")}, signed_at, signer_ip, created_at, updated_at) VALUES (?, ?, 'new', 'not_started', ${FIELDS.map(() => "?").join(", ")}, ?, ?, ?, ?)`)
     .bind(listing.id, listing.user_id, ...FIELDS.map((f) => d[f]), now, request.headers.get("CF-Connecting-IP") || "", now, now).run();
@@ -79,8 +79,8 @@ export async function handlePublicApplicationRoutes(request: Request, env: Appli
     }
     try {
       await notify(d.email, "We received your application for " + address,
-        "<p>Hi " + esc(d.first_name) + ",</p><p>We received your rental application for <strong>" + esc(address) + "</strong>.</p><p>Your reference number is <strong>" + reference + "</strong>. Keep it for your records — if you contact us about this application, mention the reference so we can find it quickly.</p><p>We'll review it and contact you by email or phone with next steps.</p>",
-        "Hi " + d.first_name + ",\n\nWe received your rental application for " + address + ".\n\nYour reference number is " + reference + ". Keep it for your records — if you contact us about this application, mention the reference so we can find it quickly.\n\nWe'll review it and contact you by email or phone with next steps.");
+        "<p>Hi " + esc(d.first_name) + ",</p><p>We received your rental application for <strong>" + esc(address) + "</strong>.</p><p>Your reference number is <strong>" + reference + "</strong>. Keep it for your records — if you contact us about this application, mention the reference so we can find it quickly.</p><p>The landlord will review it and contact you by email or phone with next steps.</p>",
+        "Hi " + d.first_name + ",\n\nWe received your rental application for " + address + ".\n\nYour reference number is " + reference + ". Keep it for your records — if you contact us about this application, mention the reference so we can find it quickly.\n\nThe landlord will review it and contact you by email or phone with next steps.");
     } catch (err) { console.error("[apply] applicant email", err instanceof Error ? err.message : err); }
   }
   return json({ success: true, reference });

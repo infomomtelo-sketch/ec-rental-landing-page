@@ -239,7 +239,7 @@
 
     <section id="more-inspections">
       <h2>Need more inspections?</h2>
-      <p>Your first inspection is free, and Solo Landlord includes 1 inspection credit a month. One credit covers one completed inspection, including the room-by-room report and the move-out comparison.</p>
+      <p>Tello Inspect is free to use. In the landlord dashboard, free accounts get 3 AI photo audits (up to 30 photos each) and paid plans include them (up to 100 photos each). On a free account that has used its 3, one credit covers one more audit.</p>
       <p><a class="primary-btn" href="https://buy.stripe.com/6oU7sF5ureGs4Z28cZ8Ra04">10 inspections — $19 one-time</a> <a class="ghost-btn" href="https://buy.stripe.com/fZu7sFe0X9m877a0Kx8Ra05">50 inspections — $75 one-time</a></p>
       <p class="muted small">Check out with your EC Rental account email, so the credits land on the right account. Already signed in? You can also buy credits from your Inspections dashboard.</p>
     </section>
@@ -1198,7 +1198,7 @@
         if (d.organization) applyBranding(d.organization);
         showReport(d);
         var note = document.createElement('p'); note.className = 'done no-print'; note.style.marginBottom = '1rem';
-        note.textContent = 'Done. We emailed a copy of this report to you. Bookmark this page to come back to it. Landlords: EC Rental Solo includes 1 inspection credit a month.';
+        note.textContent = 'Done. We emailed a copy of this report to you. Bookmark this page to come back to it. Landlords: EC Rental paid plans include AI photo audits in the dashboard.';
         $('report').insertBefore(note, $('report').children[1]);
         var promo = document.createElement('div'); promo.className = 'feed-line no-print'; promo.style.marginBottom = '1rem';
         promo.innerHTML = '<span class="dot"></span><span>Your report is ready. Want me on your website too, talking to your customers? That is Tello Live \u2014 an optional add-on. <a href="https://tello.live">Try it free at tello.live</a>.</span>';
