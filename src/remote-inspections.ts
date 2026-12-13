@@ -253,7 +253,7 @@ async function orgIdForSlug(env: RemoteEnv, slug: unknown): Promise<number | nul
 }
 
 /** Handles /api/public/ai-inspections*. `allow` is the per-IP rate limit for starting and finishing. */
-export async function handleRemoteInspections(request: Request, env: RemoteEnv, url: URL, allow: () => Promise<boolean>, notify?: Notify): Promise<Response | null> {
+export async function handleRemoteInspections(request: Request, env: RemoteEnv, url: URL, allow: () => Promise<boolean>, notify?: Notify, allowPhoto: () => Promise<boolean> = allow): Promise<Response | null> {
   const path = url.pathname;
   if (!path.startsWith("/api/public/ai-inspections")) return null;
 
@@ -332,6 +332,8 @@ export async function handleRemoteInspections(request: Request, env: RemoteEnv, 
 
   // Add one photo to a category: saved privately to R2, then read by the AI.
   if (m[2] === "/photos" && request.method === "POST") {
+    // Each upload is a paid vision-model call.
+    if (!(await allowPhoto())) return json({ error: "Too many photos at once. Please wait a minute and try again." }, 429);
     if (insp.status !== "open") return json({ error: "This report is already finished." }, 400);
     if (!env.PHOTOS) return json({ error: "Photo storage isn't set up yet." }, 503);
     const room = str(url.searchParams.get("room"), 60);

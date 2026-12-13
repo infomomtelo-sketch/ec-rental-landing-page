@@ -17,10 +17,10 @@
   function esc(s) { var d = document.createElement('div'); d.textContent = s == null ? '' : String(s); return d.innerHTML; }
   function date(s) { return s ? new Date(s).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '—'; }
 
-  // Show the invite link so it can be texted when email isn't set up or lands in spam.
+  // The link is only ever emailed to the tenant, so the signature stays theirs.
   function showLink(res, email) {
-    msg.style.color = '#166534';
-    msg.innerHTML = (res.emailed ? 'Invite emailed to ' + esc(email) + '. You can also text them this link:' : 'Invite created. Email isn\'t set up yet, so text or email this link to your tenant:') + '<br><input readonly style="width:100%;margin-top:0.35rem" value="' + esc(res.invite_link) + '" onclick="this.select()">';
+    msg.style.color = res.emailed ? '#166534' : '#b91c1c';
+    msg.textContent = res.emailed ? 'Invite emailed to ' + email + '. Ask them to check spam if they don\'t see it.' : 'Invite saved, but the email to ' + email + ' did not send. Check the address and press Resend.';
     msg.style.display = 'block';
   }
 

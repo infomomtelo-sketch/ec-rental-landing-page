@@ -225,6 +225,71 @@ export async function ensureAnyWebhook(env: BillingEnv, origin: string): Promise
   await ensureWebhook(env, origin);
 }
 
+/** The auto-renewal terms a customer agrees to before checkout (California Bus. & Prof. Code 17602). */
+export function renewalTerms(env: BillingEnv, plan: string, isNew = true): string {
+  const p = PLANS[plan];
+  const days = trialDays(env);
+  const price = isNew && plan === INTRO.plan && introOpen() ? `charges $${INTRO.price} today for the first ${INTRO.months} months, then $${p.price} every month`
+    : isNew && days ? `is free for ${days} days, then charges $${p.price} every month` : `charges $${p.price} every month`;
+  return `I agree that EC Rental ${p.name} ${price} until I cancel. I can cancel anytime in Settings, Plan & Billing.`;
+}
+
+/** Keeps proof of what was agreed to, and when. */
+export async function recordRenewalConsent(env: BillingEnv, request: Request, userId: number, email: string, plan: string, terms: string): Promise<void> {
+  await env.DB.prepare("INSERT INTO renewal_consents (user_id, email, plan, terms, ip, consented_at) VALUES (?, ?, ?, ?, ?, ?)")
+    .bind(userId, email, plan, terms, request.headers.get("CF-Connecting-IP") || "", new Date().toISOString()).run();
+}
+
+type SendMail = (to: string, subject: string, html: string, text: string) => Promise<boolean>;
+const escHtml = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+const longDay = (d: Date) => d.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "America/Los_Angeles" });
+async function sendPlanNotice(send: SendMail, to: string, name: string, subject: string, lines: string[], origin: string): Promise<boolean> {
+  const link = origin + "/dashboard?billing=manage";
+  const how = "To cancel, sign in, open Settings, Plan & Billing and tap Cancel plan. You can also email info@ecrentalpm.com.";
+  return send(to, subject,
+    `<p>Hi ${escHtml(name)},</p>${lines.map((l) => `<p>${escHtml(l)}</p>`).join("")}<p>${escHtml(how)}</p><p><a href="${link}">Open Plan &amp; Billing</a></p>`,
+    `Hi ${name},\n\n${lines.join("\n\n")}\n\n${how}\n${link}`).catch(() => false);
+}
+
+/** After checkout: emails the terms and how to cancel, once per subscription. */
+async function sendRenewalAcknowledgment(env: BillingEnv, send: SendMail, sub: StripeObject, userId: number, origin: string): Promise<void> {
+  const plan = planFromSubscription(sub);
+  const key = `renewal_ack:${sub.id}`;
+  if (!plan || !userId || !GOOD_STATUSES.includes(sub.status) || (await getSetting(env, key))) return;
+  const user = await env.DB.prepare("SELECT name, email FROM users WHERE id = ?").bind(userId).first<{ name: string; email: string }>();
+  if (!user) return;
+  const p = PLANS[plan];
+  const trialEnd = sub.trial_end ? longDay(new Date(sub.trial_end * 1000)) : "";
+  const lines = [`This confirms your EC Rental ${p.name} plan.`,
+    !trialEnd ? `You are charged $${p.price} every month until you cancel.`
+      : `${sub.metadata?.intro === "1" ? `You paid $${INTRO.price} for the first ${INTRO.months} months.` : "Your plan starts with a free trial."} On ${trialEnd} your card is charged $${p.price}, then every month until you cancel.`];
+  if (await sendPlanNotice(send, user.email, user.name, "Your EC Rental plan: terms and how to cancel", lines, origin)) await setSetting(env, key, new Date().toISOString());
+}
+
+/** Daily (cron): a yearly reminder to everyone whose plan keeps renewing. */
+export async function runAnnualReminders(env: BillingEnv, send: SendMail, origin: string, now = new Date()): Promise<number> {
+  if (!billingEnabled(env)) return 0;
+  const rows = await env.DB.prepare("SELECT b.subscription_id, b.plan, u.name, u.email FROM billing b JOIN users u ON u.id = b.user_id WHERE b.status = 'active' AND b.cancel_at_period_end = 0 AND b.subscription_id IS NOT NULL")
+    .all<{ subscription_id: string; plan: string; name: string; email: string }>();
+  const monthsAfter = (from: Date, n: number) => { const d = new Date(from.getTime()); d.setUTCMonth(d.getUTCMonth() + n); return d.toISOString(); };
+  let sent = 0;
+  for (const r of rows.results) {
+    if (!(r.plan in PLANS)) continue;
+    const key = `annual_reminder_due:${r.subscription_id}`;
+    let due = await getSetting(env, key);
+    if (!due) {
+      const sub = await stripe(env, "GET", "subscriptions/" + r.subscription_id).catch(() => null);
+      if (!sub?.start_date) continue;
+      due = monthsAfter(new Date(sub.start_date * 1000), 11);
+      await setSetting(env, key, due);
+    }
+    if (due > now.toISOString()) continue;
+    const p = PLANS[r.plan];
+    if (await sendPlanNotice(send, r.email, r.name, "Yearly reminder: your EC Rental plan renews monthly", [`You have the EC Rental ${p.name} plan. It renews every month at $${p.price} until you cancel.`], origin)) { await setSetting(env, key, monthsAfter(now, 12)); sent++; }
+  }
+  return sent;
+}
+
 /** A Stripe Checkout page for the plan. New customers get the intro offer (Solo) or the free trial; returning ones don't. */
 export async function createCheckout(env: BillingEnv, user: BillingUser, plan: string, origin: string): Promise<string> {
   await ensureWebhook(env, origin);
@@ -247,6 +312,7 @@ export async function createCheckout(env: BillingEnv, user: BillingUser, plan: s
     },
     metadata: { user_id: String(user.id), plan },
     allow_promotion_codes: "true",
+    custom_text: { submit: { message: renewalTerms(env, plan, isNew) } },
     success_url: origin + "/dashboard?billing=success",
     cancel_url: origin + "/dashboard?billing=canceled",
   });
@@ -347,7 +413,7 @@ export async function verifySignature(payload: string, header: string, secret: s
 }
 
 /** POST /api/stripe/webhook. Public; trusted only through the Stripe-Signature header. */
-export async function handleStripeWebhook(request: Request, env: BillingEnv, onEvent?: (event: StripeObject) => Promise<boolean>): Promise<Response> {
+export async function handleStripeWebhook(request: Request, env: BillingEnv, onEvent?: (event: StripeObject) => Promise<boolean>, send?: SendMail): Promise<Response> {
   if (!billingEnabled(env)) return json({ error: "Billing is not set up" }, 404);
   const payload = await request.text();
   const header = request.headers.get("Stripe-Signature") || "";
@@ -361,6 +427,8 @@ export async function handleStripeWebhook(request: Request, env: BillingEnv, onE
     // Read the subscription back from Stripe so a replayed or out-of-order event can't set a stale state.
     const sub = await stripe(env, "GET", "subscriptions/" + obj.subscription);
     await applySubscription(env, sub, parseInt(obj.client_reference_id) || undefined);
+    // A failed email must not fail the webhook: the plan is already applied.
+    if (send) await sendRenewalAcknowledgment(env, send, sub, parseInt(obj.client_reference_id) || 0, new URL(request.url).origin).catch((err) => console.error("[billing] acknowledgment", err));
   } else if (event.type === "checkout.session.completed" && obj.mode === "payment") {
     // A one-time purchase, not a plan: the Tello Inspect credit packs.
     await grantCreditPack(env, obj);
@@ -390,21 +458,31 @@ export async function handleBillingRoutes(request: Request, env: BillingEnv, url
   if (!billingEnabled(env)) return json({ error: "Online billing isn't switched on yet." }, 503);
 
   if (url.pathname === "/api/billing/checkout") {
-    const body = await request.json().catch(() => ({})) as { plan?: string };
+    const body = await request.json().catch(() => ({})) as { plan?: string; agreed?: boolean };
     const plan = body.plan && body.plan in PLANS ? body.plan : (user.plan in PLANS ? user.plan : "solo");
     const row = await billingRow(env, user.id);
     if (row && GOOD_STATUSES.includes(row.status)) return json({ error: "You already have an active subscription. Use Change plan or Manage billing." }, 409);
     // A subscription whose payment failed is still live in Stripe and still retrying. A second checkout would bill them twice once the card is fixed.
     if (row && LIVE_STATUSES.includes(row.status)) return json({ error: "Your last payment didn't go through. Use Manage billing to update your card." }, 409);
+    const terms = renewalTerms(env, plan, !row?.subscription_id);
+    if (body.agreed !== true) return json({ needsConsent: true, terms });
+    await recordRenewalConsent(env, request, user.id, user.email, plan, terms);
     return json({ url: await createCheckout(env, user, plan, url.origin) });
   }
 
   if (url.pathname === "/api/billing/change") {
-    const body = await request.json().catch(() => ({})) as { plan?: string };
+    const body = await request.json().catch(() => ({})) as { plan?: string; agreed?: boolean };
     if (!body.plan || !(body.plan in PLANS)) return json({ error: "Choose a plan." }, 400);
     const row = await billingRow(env, user.id);
     if (row && LIVE_STATUSES.includes(row.status) && !GOOD_STATUSES.includes(row.status)) return json({ error: "Your last payment didn't go through. Use Manage billing to update your card first." }, 409);
-    if (!row?.subscription_id || !GOOD_STATUSES.includes(row.status)) return json({ url: await createCheckout(env, user, body.plan, url.origin) });
+    const switching = !!row?.subscription_id && GOOD_STATUSES.includes(row.status);
+    const endsIntro = switching && row!.status === "trialing" && row!.plan === INTRO.plan && body.plan !== INTRO.plan;
+    const terms = switching
+      ? `I agree to switch to EC Rental ${PLANS[body.plan].name} at $${PLANS[body.plan].price} every month until I cancel. ${endsIntro ? "This ends my intro offer and starts monthly billing today." : "Stripe adjusts my next bill for the difference."}`
+      : renewalTerms(env, body.plan, !row?.subscription_id);
+    if (body.agreed !== true) return json({ needsConsent: true, terms });
+    await recordRenewalConsent(env, request, user.id, user.email, body.plan, terms);
+    if (!switching || !row?.subscription_id) return json({ url: await createCheckout(env, user, body.plan, url.origin) });
     const sub = await stripe(env, "GET", "subscriptions/" + row.subscription_id);
     const item = sub.items?.data?.[0];
     if (!item) return json({ error: "Couldn't read your subscription. Use Manage billing instead." }, 500);
