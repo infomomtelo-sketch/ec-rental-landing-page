@@ -54,6 +54,8 @@ CREATE INDEX IF NOT EXISTS idx_inspection_items_inspection ON inspection_items(i
 -- Stripe billing (src/billing.ts): one row per landlord account, kept in step by the Stripe webhook.
 CREATE TABLE IF NOT EXISTS billing (user_id INTEGER PRIMARY KEY, customer_id TEXT, subscription_id TEXT, status TEXT NOT NULL DEFAULT 'none', plan TEXT, trial_end TEXT, period_end TEXT, cancel_at_period_end INTEGER DEFAULT 0, amount_cents INTEGER, currency TEXT DEFAULT '', updated_at TEXT NOT NULL, FOREIGN KEY (user_id) REFERENCES users(id));
 CREATE INDEX IF NOT EXISTS idx_billing_customer ON billing(customer_id);
+-- Proof of consent to auto-renewal terms (src/billing.ts). Keep at least 3 years.
+CREATE TABLE IF NOT EXISTS renewal_consents (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, email TEXT NOT NULL, plan TEXT NOT NULL, terms TEXT NOT NULL, ip TEXT DEFAULT '', consented_at TEXT NOT NULL);
 -- Small site-wide settings the Worker saves for itself (e.g. the Stripe webhook signing secret it created).
 CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL);
 -- Online rent payments (src/rent-payments.ts): each landlord's own Stripe account (one per test/live key), and each

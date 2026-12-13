@@ -415,6 +415,9 @@
       planBtn.addEventListener('click', function() {
         planBtn.disabled = true; planBtn.textContent = 'Opening Stripe...';
         api('/billing/checkout', 'POST', { plan: 'solo' }).then(function(d) {
+          if (!d.needsConsent) return d;
+          return confirm(d.terms) ? api('/billing/checkout', 'POST', { plan: 'solo', agreed: true }) : {};
+        }).then(function(d) {
           if (d.url) { location.href = d.url; return; }
           planBtn.disabled = false; planBtn.textContent = PLAN_BTN_LABEL;
         }).catch(function(err) { planBtn.disabled = false; planBtn.textContent = PLAN_BTN_LABEL; alert(err.message); });

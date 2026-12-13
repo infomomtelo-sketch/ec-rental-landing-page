@@ -25,6 +25,12 @@
   function go(path, body, btn) {
     var label = btn.textContent; btn.disabled = true; btn.textContent = 'Opening Stripe...';
     call(path, 'POST', body).then(function (d) {
+      // The server sends the renewal terms first; nothing is charged until they are accepted.
+      if (d.needsConsent) {
+        btn.disabled = false; btn.textContent = label;
+        if (confirm(d.terms)) go(path, { plan: body.plan, agreed: true }, btn);
+        return;
+      }
       if (d.url) { location.href = d.url; return; }
       btn.disabled = false; btn.textContent = label; render();
     }).catch(function (err) { btn.disabled = false; btn.textContent = label; alert(err.message); });
@@ -69,8 +75,6 @@
       else {
         var btn = el('button', { class: 'btn btn-sm', type: 'button' }, good ? 'Switch' : intro ? 'Start for $' + b.intro.price : (b.trialDays ? 'Start free trial' : 'Choose'));
         btn.addEventListener('click', function () {
-          var endsIntro = b.status === 'trialing' && b.plan === 'solo';
-          if (good && !confirm('Switch to ' + p.name + ' ($' + p.price + '/mo)? ' + (endsIntro ? 'This ends your intro offer and starts monthly billing today.' : 'Stripe adjusts your next bill for the change.'))) return;
           go(good ? '/billing/change' : '/billing/checkout', { plan: p.id }, btn);
         });
         box.appendChild(btn);

@@ -115,7 +115,8 @@ export async function handleTenancyRoutes(request: Request, env: TenantsEnv, url
     const res = await env.DB.prepare("INSERT INTO tenancies (property_id, landlord_user_id, email, status, invite_token_hash, invite_expires_at, created_at) VALUES (?, ?, ?, 'invited', ?, ?, ?)").bind(property.id, user.id, email, invite.hash, invite.expires, new Date().toISOString()).run();
     const link = url.origin + "/tenant?invite=" + invite.token;
     const emailed = await emailInvite(h, url, email, link, property.address, landlordName);
-    return json({ id: res.meta.last_row_id, invite_link: link, emailed });
+    // The link goes to the tenant only: a landlord who had it could set the password and sign as the tenant.
+    return json({ id: res.meta.last_row_id, emailed });
   }
 
   const resend = path.match(/^\/api\/tenancies\/(\d+)\/resend$/);
@@ -127,7 +128,7 @@ export async function handleTenancyRoutes(request: Request, env: TenantsEnv, url
     await env.DB.prepare("UPDATE tenancies SET invite_token_hash = ?, invite_expires_at = ? WHERE id = ?").bind(invite.hash, invite.expires, t.id).run();
     const link = url.origin + "/tenant?invite=" + invite.token;
     const emailed = await emailInvite(h, url, t.email, link, t.address, landlordName);
-    return json({ invite_link: link, emailed });
+    return json({ emailed });
   }
 
   const one = path.match(/^\/api\/tenancies\/(\d+)$/);

@@ -86,6 +86,12 @@ name = "INQUIRY_LIMITER"
 namespace_id = "1003"
 simple = { limit = 5, period = 60 }
 
+# Per-IP limit for Tello Inspect photo uploads (each one is an AI vision call).
+[[ratelimits]]
+name = "PHOTO_LIMITER"
+namespace_id = "1004"
+simple = { limit = 60, period = 60 }
+
 # Turnstile bot protection for the same four POSTs. Create the widget in the Cloudflare
 # dashboard (Turnstile), then set the secret (npx wrangler secret put TURNSTILE_SECRET_KEY)
 # and the site key as TURNSTILE_SITE_KEY in [vars] below. Until BOTH are set the forms

@@ -144,7 +144,7 @@ import { handleMedia, handleSeoRoutes } from "./seo";
 import { handleGoogleRoutes, redeemSignupTicket } from "./google";
 import { handleAdminRoutes, isAdmin } from "./admin";
 import { handleInspectionRequests } from "./inspection-requests";
-import { billingEnabled, createCheckout, handleBillingRoutes, handleStripeWebhook, INTRO, PLANS, runTrialReminders } from "./billing";
+import { billingEnabled, createCheckout, handleBillingRoutes, handleStripeWebhook, INTRO, PLANS, recordRenewalConsent, renewalTerms, runAnnualReminders, runTrialReminders } from "./billing";
 import { handleBusinessPageRoutes, handlePublicBusinessPages } from "./business-pages";
 import { handleFinanceRoutes } from "./finance";
 import { handleConnectWebhook, handleLandlordRentPayments, handleTenantRentPayments } from "./rent-payments";
@@ -419,6 +419,9 @@ export default {
         if (!body.name || (!viaGoogle && !body.email) || !body.phone || !body.propertyCount || !body.plan || (!viaGoogle && !body.password)) return json({ success: false, error: "Please fill in all required fields." }, 400);
         if (!viaGoogle && body.password!.length < MIN_PASSWORD_LENGTH) return json({ success: false, error: "Password must be at least " + MIN_PASSWORD_LENGTH + " characters" }, 400);
         if (!(body.plan in PLANS)) return json({ success: false, error: "Please choose a plan." }, 400);
+        if (!(body as unknown as Record<string, unknown>).agreeRenewal) return json({ success: false, error: "Please check the box to agree to the renewal terms." }, 400);
+        // Admin emails can only be claimed by proving the address: a password sign up does not.
+        if (!viaGoogle && isAdmin(env, { email: normalizeEmail(body.email), role: "" })) return json({ success: false, error: "Please use Continue with Google to sign up with this email." }, 403);
         // A Google sign up uses the email Google verified and gets a random password; "Forgot password?" can set one later.
         const googleEmail = viaGoogle ? await redeemSignupTicket(env, body.google_ticket!, sha256Hex) : null;
         if (viaGoogle && !googleEmail) return json({ success: false, error: "Your Google sign-up expired. Please click Continue with Google again." }, 400);
@@ -428,10 +431,11 @@ export default {
         const planNames: Record<string, string> = { solo: `Solo Landlord ($${INTRO.price} for ${INTRO.months} months, then $29/mo)`, manager: "Property Manager ($79/mo)", portfolio: "Portfolio ($199/mo)" };
         const salt = generateSalt(); const passwordHash = await hashPassword(body.password || generateToken(), salt); const now = new Date().toISOString();
         const results = await env.DB.batch([
-          env.DB.prepare("INSERT INTO users (name, company, email, password_hash, password_salt, plan, property_limit, role, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").bind(body.name, body.company || "", email, passwordHash, salt, body.plan, PLANS[body.plan].limit, "landlord", now),
+          env.DB.prepare("INSERT INTO users (name, company, email, password_hash, password_salt, plan, property_limit, role, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").bind(body.name, body.company || "", email, passwordHash, salt, body.plan, PLANS.solo.limit, "landlord", now), // the plan limit is raised by the Stripe webhook once paid
           env.DB.prepare("INSERT INTO signups (name, company, email, phone, property_count, plan, message, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").bind(body.name, body.company || "", email, body.phone, body.propertyCount, planNames[body.plan], body.message || "", now),
         ]);
         const newUserId = Number(results[0].meta.last_row_id);
+        await recordRenewalConsent(env, request, newUserId, email, body.plan, renewalTerms(env, body.plan));
         // With Stripe switched on, the new landlord goes straight to checkout. If checkout can't be
         // started, the account still exists — but no payment was taken, so say so in the response
         // instead of a plain success, or the landlord walks away believing they paid.
@@ -450,7 +454,7 @@ export default {
     }
 
     // Stripe calls this when a subscription starts, changes or ends (src/billing.ts).
-    if (url.pathname === "/api/stripe/webhook" && request.method === "POST") { try { return await handleStripeWebhook(request, env, (event) => handleBotStripeEvent(env, event)); } catch (err) { console.error("[stripe-webhook]", err instanceof Error ? err.message : err); return json({ error: "Webhook failed" }, 500); } }
+    if (url.pathname === "/api/stripe/webhook" && request.method === "POST") { try { return await handleStripeWebhook(request, env, (event) => handleBotStripeEvent(env, event), (to, subject, html, text) => sendEmail(env, to, subject, html, text)); } catch (err) { console.error("[stripe-webhook]", err instanceof Error ? err.message : err); return json({ error: "Webhook failed" }, 500); } }
 
     // Stripe calls this when a tenant's rent payment or a landlord's payout account changes (src/rent-payments.ts).
     if (url.pathname === "/api/stripe/connect-webhook" && request.method === "POST") { try { return await handleConnectWebhook(request, env, url, (to, subject, html, text) => sendEmail(env, to, subject, html, text)); } catch (err) { console.error("[stripe-connect-webhook]", err instanceof Error ? err.message : err); return json({ error: "Webhook failed" }, 500); } }
@@ -531,7 +535,7 @@ export default {
     try { const makerRes = await handleVideoMaker(request, env, url); if (makerRes) return makerRes; } catch (err) { console.error("[video-maker]", err); return json({ error: "The video maker hit a problem. Please try again." }, 500); }
     try { const siteRes = await handleWebsiteRequest(request, env, url, () => underLimit(env.CHAT_LIMITER, ["ip:" + clientIp(request)]), notifyTello); if (siteRes) return siteRes; } catch (err) { return dbErrorResponse("website-request", err); }
     try { const videoRes = await handleVideoRequest(request, env, url, () => underLimit(env.CHAT_LIMITER, ["ip:" + clientIp(request)]), notifyTello); if (videoRes) return videoRes; } catch (err) { return dbErrorResponse("video-request", err); }
-    try { const remoteRes = await handleRemoteInspections(request, env, url, () => underLimit(env.CHAT_LIMITER, ["ip:" + clientIp(request)]), notify); if (remoteRes) return remoteRes; } catch (err) { return dbErrorResponse("ai-inspection", err); }
+    try { const remoteRes = await handleRemoteInspections(request, env, url, () => underLimit(env.CHAT_LIMITER, ["ip:" + clientIp(request)]), notify, () => underLimit(env.PHOTO_LIMITER, ["ip:" + clientIp(request)])); if (remoteRes) return remoteRes; } catch (err) { return dbErrorResponse("ai-inspection", err); }
     // Partner branding is public by design, so it is dispatched here, before the auth wall below.
     try { const orgRes = await handleOrgBranding(request, env, url); if (orgRes) return orgRes; } catch (err) { return dbErrorResponse("org-branding", err); }
     try { const pageRes = await handlePublicBusinessPages(request, env, url, () => underLimit(env.CHAT_LIMITER, ["ip:" + clientIp(request)]), notify); if (pageRes) return pageRes; } catch (err) { return dbErrorResponse("business-page", err); }
@@ -676,6 +680,8 @@ async function runCron(env: Env): Promise<void> {
     catch (err) { console.error(JSON.stringify({ event: "cron_job_failed", job: "rent-reminders", ms: Date.now() - started, error: err instanceof Error ? err.message : err })); }
     try { const n = await runTrialReminders(guarded, send, "https://ecrentalpm.com"); console.log("[trial-reminders] sent", n); }
     catch (err) { console.error(JSON.stringify({ event: "cron_job_failed", job: "trial-reminders", ms: Date.now() - started, error: err instanceof Error ? err.message : err })); }
+    try { const n = await runAnnualReminders(guarded, send, "https://ecrentalpm.com"); console.log("[annual-reminders] sent", n); }
+    catch (err) { console.error(JSON.stringify({ event: "cron_job_failed", job: "annual-reminders", ms: Date.now() - started, error: err instanceof Error ? err.message : err })); }
     try { const n = await runTelloBriefings(guarded, send, "https://ecrentalpm.com"); console.log("[tello-briefings] sent", n); }
     catch (err) { console.error(JSON.stringify({ event: "cron_job_failed", job: "tello-briefings", ms: Date.now() - started, error: err instanceof Error ? err.message : err })); }
   })();
@@ -689,4 +695,4 @@ async function runCron(env: Env): Promise<void> {
     console.error(JSON.stringify({ event: "cron_deadline", ms: Date.now() - started, error: err instanceof Error ? err.message : err }));
   }
 }
-interface Env { AI: Ai; ASSETS: Fetcher; DB: D1Database; PHOTOS?: R2Bucket; AUTH_LIMITER?: RateLimit; CHAT_LIMITER?: RateLimit; INQUIRY_LIMITER?: RateLimit; TURNSTILE_SECRET_KEY?: string; TURNSTILE_SITE_KEY?: string; RESEND_API_KEY?: string; DEEPINFRA_API_KEY?: string; TELLO_KOKORO_VOICE?: string; EMAIL_FROM: string; ZILLOW_LEAD_KEY?: string; GOOGLE_CLIENT_ID?: string; GOOGLE_CLIENT_SECRET?: string; STRIPE_SECRET_KEY?: string; STRIPE_WEBHOOK_SECRET?: string; STRIPE_TRIAL_DAYS?: string; STRIPE_API_BASE?: string; STRIPE_CONNECT_WEBHOOK_SECRET?: string; ADMIN_EMAILS?: string; }
+interface Env { AI: Ai; ASSETS: Fetcher; DB: D1Database; PHOTOS?: R2Bucket; AUTH_LIMITER?: RateLimit; CHAT_LIMITER?: RateLimit; INQUIRY_LIMITER?: RateLimit; PHOTO_LIMITER?: RateLimit; TURNSTILE_SECRET_KEY?: string; TURNSTILE_SITE_KEY?: string; RESEND_API_KEY?: string; DEEPINFRA_API_KEY?: string; TELLO_KOKORO_VOICE?: string; EMAIL_FROM: string; ZILLOW_LEAD_KEY?: string; GOOGLE_CLIENT_ID?: string; GOOGLE_CLIENT_SECRET?: string; STRIPE_SECRET_KEY?: string; STRIPE_WEBHOOK_SECRET?: string; STRIPE_TRIAL_DAYS?: string; STRIPE_API_BASE?: string; STRIPE_CONNECT_WEBHOOK_SECRET?: string; ADMIN_EMAILS?: string; }
