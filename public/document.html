@@ -15,7 +15,9 @@
     body { margin: 0; background: #e5e7eb; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
     .bar { position: sticky; top: 0; z-index: 2; display: flex; gap: 0.5rem; align-items: center; justify-content: space-between; flex-wrap: wrap; padding: 0.6rem 16px; background: #1a5632; color: #fff; }
     .bar a, .bar button { color: #fff; font: inherit; font-size: 0.9rem; }
+    .bar .bar-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; }
     .bar button { background: #c9a227; color: #1a1a1a; border: 0; border-radius: 8px; padding: 0.5rem 1rem; font-weight: 600; cursor: pointer; }
+    .bar button:disabled { opacity: 0.6; cursor: default; }
     .page { background: #fff; max-width: 8.5in; margin: 1rem auto 2rem; box-shadow: 0 2px 10px rgba(0,0,0,0.15); }
     .msg { max-width: 36rem; margin: 3rem auto; padding: 0 16px; text-align: center; color: #374151; }
     .sign-note { max-width: 8.5in; margin: 1rem auto 0; padding: 0.75rem 1rem; border-radius: 10px; background: #fdf3d0; color: #4a3800; font-size: 0.95rem; box-sizing: border-box; }
@@ -39,9 +41,10 @@
   </style>
 </head>
 <body>
-  <div class="bar"><a href="/dashboard" id="back">← Back</a><span id="docTitle"></span><button type="button" id="printBtn" style="display:none">Print or save PDF</button></div>
+  <div class="bar"><a href="/dashboard" id="back">← Back</a><span id="docTitle"></span><span class="bar-actions"><button type="button" id="printBtn" style="display:none">Print</button> <button type="button" id="pdfBtn" style="display:none">Download PDF</button></span></div>
   <div id="out"><p class="msg">Loading...</p></div>
   <script src="/js/doc-templates.js"></script>
+  <script src="/js/doc-pdf.js"></script>
   <script>
     (function() {
       var params = new URLSearchParams(location.search), id = params.get('id'), out = document.getElementById('out');
@@ -61,6 +64,12 @@
         document.getElementById('docTitle').textContent = d.title;
         out.innerHTML = '<div class="page">' + ECDocs.render(d.doc_type, d.data) + '</div>';
         var btn = document.getElementById('printBtn'); btn.style.display = ''; btn.addEventListener('click', function() { window.print(); });
+        var pdf = document.getElementById('pdfBtn'); pdf.style.display = '';
+        pdf.addEventListener('click', function() {
+          var label = pdf.textContent; pdf.disabled = true; pdf.textContent = 'Making PDF...';
+          // Take the page as it is on screen, including the signature record once it has loaded.
+          ECPdf.fromHtml(out.querySelector('.page').innerHTML, d.title).catch(function(e) { alert(e.message || 'Could not make the PDF.'); }).then(function() { pdf.disabled = false; pdf.textContent = label; });
+        });
         if (params.get('print') === '1') setTimeout(function() { window.print(); }, 300);
         var base = isTenant ? '/api/tenant/documents/' + id : '/api/documents/' + id;
         get(base + '/signing').then(function(s) { if (s.__status === 200) showSigning(s, base); });
@@ -72,7 +81,7 @@
         if (!s.status) return;
         var esc = ECDocs.esc, page = out.querySelector('.page');
         var who = function(r) { return r === 'tenant' ? 'Tenant' : 'Landlord'; };
-        var note = s.status === 'completed' ? 'Signed by everyone on ' + esc(when(s.completed_at)) + '. Use "Print or save PDF" to keep a copy.'
+        var note = s.status === 'completed' ? 'Signed by everyone on ' + esc(when(s.completed_at)) + '. Use Print or Download PDF to keep a copy.'
           : s.can_sign ? 'This document is waiting for your signature. <a href="#signBox">Read it, then sign at the bottom.</a>'
           : s.status === 'awaiting_tenant' ? (isTenant ? 'Waiting for your signature.' : 'Sent for signature. Waiting for your tenant to sign.')
           : (isTenant ? 'You signed. Waiting for your landlord to countersign.' : 'Your tenant signed. Waiting for you to countersign.');

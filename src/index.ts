@@ -80,7 +80,7 @@ Dashboard pages (left menu):
 - Listings: "+ New Listing". In the listing form, "Write with AI" drafts the description (it can read the photos), "Check my rent" compares rent with similar EC Rental listings, and photos can be dragged in or picked several at once. Each listing has Edit, View, Share (ready-made post for Facebook, Marketplace and texts) and Delete. Listings can be switched on for the Zillow feed. Renter Inquiries are below the listings, with "Draft reply".
 - Applications: rental applications from active listings, with Review and "AI summary".
 - Tenants: invite a tenant by email to their tenant portal (lease, rent payments, maintenance requests). Once online rent payments are set up in Settings, tenants see a "Pay rent online" button there.
-- Documents: "+ New Document" for leases, notices, invoices and receipts, then "Print or save PDF". To e-sign: save, share it with the tenant, then click "Ask tenant to sign". The tenant signs in their portal by typing their name, the landlord countersigns from the document page, and both get an email with the signed copy. Each signature records the time, IP address and a fingerprint of the document. Signed documents are locked.
+- Documents: "+ New Document" for leases, notices, invoices and receipts, then "Print or save PDF". To e-sign: save, share it with the tenant, then click "Ask tenant to sign". The tenant signs in their portal by typing their name, the landlord countersigns from the document page, and both get an email with the signed copy. Each signature records the time, IP address and a fingerprint of the document. Signed documents are locked. "Send a copy" on a saved document makes a private, view-only link (good for 30 days, can be turned off) to text, email, copy or share, plus Download PDF. An emailed or texted copy is not legal service of a notice.
 - Transactions: "+ Add Transaction" for rent, expenses, management fees and owner draws. Expenses get a Schedule E category (repairs, utilities, insurance, property taxes, mortgage interest and so on); the form guesses one from the description. "Edit" on any row fixes or deletes a transaction.
 - Maintenance: "+ New Request", "AI triage" for a suggested priority, next steps and a reply to the tenant, and Resolve.
 - Tax Reports: pick the tax year; shows rents received, expenses by Schedule E line for each property and in total, income before depreciation, owner draws and a month-by-month table. "Export for my tax preparer (CSV)" downloads the summary plus every transaction; "Print / Save PDF" prints it. Depreciation is not included (their tax preparer adds it). It is a summary for their records, not tax advice.
@@ -137,7 +137,7 @@ import { handleVisits } from "./visits";
 import { handleInspectionRoutes } from "./inspections";
 import { handleOrgBranding } from "./inspection-audit-routes";
 import { handleApplicationRoutes, handlePublicApplicationRoutes } from "./applications";
-import { handleDocumentRoutes, handleTenantDocumentRoutes } from "./documents";
+import { handleDocumentRoutes, handlePublicSharedDocument, handleTenantDocumentRoutes } from "./documents";
 import { handleLandlordSigningRoutes, handleTenantSigningRoutes } from "./esign";
 import { handleMapRoute } from "./geo";
 import { handleMedia, handleSeoRoutes } from "./seo";
@@ -271,6 +271,8 @@ export default {
       return Response.redirect("https://ownsite.app/" + url.search, 302);
     }
     if (/^\/b\/[a-f0-9]{10}$/.test(url.pathname) && (request.method === "GET" || request.method === "HEAD") && env.ASSETS) { return env.ASSETS.fetch(new Request(new URL("/b", url).toString(), request)); }
+    // Private document link: /d/<secret> serves the view-only page, which loads the document from /api/shared/<secret>.
+    if (/^\/d\/[A-Za-z0-9_-]{43}$/.test(url.pathname) && (request.method === "GET" || request.method === "HEAD") && env.ASSETS) { const page = await env.ASSETS.fetch(new Request(new URL("/shared", url).toString(), request)); const out = new Response(page.body, page); out.headers.set("Cache-Control", "no-store"); out.headers.set("X-Robots-Tag", "noindex, nofollow"); out.headers.set("Referrer-Policy", "no-referrer"); return out; }
     if (/^\/m\/[a-f0-9]{10}$/.test(url.pathname) && (request.method === "GET" || request.method === "HEAD") && env.ASSETS) { return env.ASSETS.fetch(new Request(new URL("/m", url).toString(), request)); }
     // White-label partner runner page: /inspect/<org-slug> serves the Tello Inspect page, which reads the slug
     // from the path, pulls the partner's branding from /api/inspections/org/<slug> and runs under that brand.
@@ -542,6 +544,7 @@ export default {
     try { const publicRes = await handlePublicListingRoutes(request, env, url, notify, () => underLimit(env.INQUIRY_LIMITER, ["ip:" + clientIp(request)])); if (publicRes) return publicRes; } catch (err) { return dbErrorResponse("public-listings", err); }
     try { const zillowRes = await handleZillowLeadRoute(request, env, url, notify); if (zillowRes) return zillowRes; } catch (err) { console.error("[zillow-leads]", err); return json({ error: "Something went wrong." }, 500); }
     try { const applyRes = await handlePublicApplicationRoutes(request, env, url, notify, () => underLimit(env.INQUIRY_LIMITER, ["ip:" + clientIp(request)])); if (applyRes) return applyRes; } catch (err) { return dbErrorResponse("apply", err); }
+    try { const sharedRes = await handlePublicSharedDocument(request, env, url, () => underLimit(env.CHAT_LIMITER, ["ip:" + clientIp(request)])); if (sharedRes) return sharedRes; } catch (err) { return dbErrorResponse("shared-document", err); }
     try { const inviteRes = await handlePublicTenantRoutes(request, env, url, tenantHelpers(env)); if (inviteRes) return inviteRes; } catch (err) { return dbErrorResponse("tenant-invite", err); }
 
     const user = await getUserFromRequest(request, env);
@@ -559,7 +562,7 @@ export default {
 
     // Me API
     if (user && url.pathname.startsWith("/api/documents/")) { try { const res = await handleLandlordSigningRoutes(request, env, url, user, notify); if (res) return res; } catch (err) { return dbErrorResponse("esign", err); } }
-    if (user && url.pathname.startsWith("/api/documents")) { try { const res = await handleDocumentRoutes(request, env, url, user, notify); if (res) return res; } catch (err) { return dbErrorResponse("documents", err); } }
+    if (user && url.pathname.startsWith("/api/documents")) { try { const res = await handleDocumentRoutes(request, env, url, user, (to, subject, html, text, replyTo) => sendEmail(env, to, subject, html, text, undefined, replyTo)); if (res) return res; } catch (err) { return dbErrorResponse("documents", err); } }
     if (user && url.pathname.startsWith("/api/applications")) { try { const res = await handleApplicationRoutes(request, env, url, user); if (res) return res; } catch (err) { return dbErrorResponse("applications", err); } }
     if (user && url.pathname.startsWith("/api/ai/")) { try { const res = await handleAiAssistRoutes(request, env, url, user, () => underLimit(env.CHAT_LIMITER, ["user:" + user.id])); if (res) return res; } catch (err) { return dbErrorResponse("ai-assist", err); } }
     if (user && url.pathname === "/api/listings/leads") { try { const res = await handleLandlordLeadRoute(request, env, url, user); if (res) return res; } catch (err) { console.error("[listing-leads]", err instanceof Error ? err.message : err); return json({ error: "Renter Inquiries aren't available right now. Please try again later or contact us." }, 500); } }
