@@ -40,6 +40,12 @@ CREATE INDEX IF NOT EXISTS idx_documents_tenancy ON documents(tenancy_id);
 CREATE TABLE IF NOT EXISTS document_signing (document_id INTEGER PRIMARY KEY, tenancy_id INTEGER NOT NULL, status TEXT NOT NULL, doc_hash TEXT NOT NULL, requested_at TEXT NOT NULL, completed_at TEXT, FOREIGN KEY (document_id) REFERENCES documents(id));
 CREATE TABLE IF NOT EXISTS document_signatures (id INTEGER PRIMARY KEY AUTOINCREMENT, document_id INTEGER NOT NULL, role TEXT NOT NULL, user_id INTEGER NOT NULL, name TEXT NOT NULL, email TEXT NOT NULL, doc_hash TEXT NOT NULL, ip TEXT, user_agent TEXT, signed_at TEXT NOT NULL, FOREIGN KEY (document_id) REFERENCES documents(id));
 CREATE INDEX IF NOT EXISTS idx_document_signatures_doc ON document_signatures(document_id);
+-- Private view-only links for documents (src/documents.ts): only a hash of each link's secret is stored. Also in migrations/0007-document-share-links.sql.
+CREATE TABLE IF NOT EXISTS document_shares (id INTEGER PRIMARY KEY AUTOINCREMENT, document_id INTEGER NOT NULL, user_id INTEGER NOT NULL, token_hash TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL, revoked_at TEXT, last_viewed_at TEXT, view_count INTEGER NOT NULL DEFAULT 0, FOREIGN KEY (document_id) REFERENCES documents(id));
+CREATE UNIQUE INDEX IF NOT EXISTS idx_document_shares_token ON document_shares(token_hash);
+CREATE INDEX IF NOT EXISTS idx_document_shares_doc ON document_shares(document_id);
+CREATE TABLE IF NOT EXISTS document_share_emails (id INTEGER PRIMARY KEY AUTOINCREMENT, document_id INTEGER NOT NULL, user_id INTEGER NOT NULL, to_email TEXT NOT NULL, sent_at TEXT NOT NULL, FOREIGN KEY (document_id) REFERENCES documents(id));
+CREATE INDEX IF NOT EXISTS idx_document_share_emails_user ON document_share_emails(user_id, sent_at);
 
 -- Cached map coordinates for listings (lat/lng NULL when the address couldn't be found).
 CREATE TABLE IF NOT EXISTS listing_geo (listing_id INTEGER PRIMARY KEY, address TEXT NOT NULL, lat REAL, lng REAL, updated_at TEXT NOT NULL);

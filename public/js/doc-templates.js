@@ -288,5 +288,18 @@
 
   function render(type, data) { var t = TYPES[type]; return t ? '<article class="ecdoc">' + t.render(data || {}) + '</article>' : '<p>Unknown document type.</p>'; }
 
-  window.ECDocs = { types: TYPES, order: ['lease', 'notice_pay_or_quit', 'invoice', 'receipt', 'application', 'notice_of_entry'], context: context, initial: initial, render: render, esc: esc, money: money, amount: amount };
+  // The "Electronic signature record" shown under a signed or out-for-signature document (dashboard PDF and private link page).
+  // `s` is the signing info from the API; email and IP address are shown only when the API sent them (the private link page leaves them out).
+  function signatureBlock(s) {
+    if (!s || !s.status || !(s.signatures || []).length) return '';
+    function when(iso) { return new Date(iso).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' }); }
+    var rows = s.signatures.map(function(r) {
+      return '<div class="sig-row"><div class="sig-name">' + esc(r.name) + '</div><div><strong>' + (r.role === 'tenant' ? 'Tenant' : 'Landlord') + ':</strong> ' + esc(r.name) + (r.email ? ' (' + esc(r.email) + ')' : '') + '</div><div class="meta">Signed electronically ' + esc(when(r.signed_at)) + (r.ip ? ' from IP address ' + esc(r.ip) : '') + '</div></div>';
+    }).join('');
+    return '<div class="ecdoc esig"><h2>Electronic signature record</h2>' + rows +
+      '<p class="small">Each signer agreed: "' + esc(s.consent) + '"</p><p class="small">Document fingerprint (SHA-256): ' + esc(s.doc_hash) + (s.unchanged ? '. It matches the document above.' : '') + '</p>' +
+      (s.status === 'completed' ? '' : '<p class="small">Not fully signed yet.</p>') + '</div>';
+  }
+
+  window.ECDocs = { types: TYPES, order: ['lease', 'notice_pay_or_quit', 'invoice', 'receipt', 'application', 'notice_of_entry'], context: context, initial: initial, render: render, signatureBlock: signatureBlock, esc: esc, money: money, amount: amount };
 })();

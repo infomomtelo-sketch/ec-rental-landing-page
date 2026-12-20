@@ -50,6 +50,18 @@ async function signingInfo(env: EsignEnv, documentId: number, viewerRole: "tenan
   };
 }
 
+/** What a private share link shows about signing: status and who signed when, without email addresses, IPs or browsers. */
+export async function publicSigningSummary(env: EsignEnv, documentId: number) {
+  const s = await getSigning(env, documentId);
+  if (!s) return null;
+  const sigs = await env.DB.prepare("SELECT role, name, signed_at FROM document_signatures WHERE document_id = ? ORDER BY signed_at").bind(documentId).all<{ role: string; name: string; signed_at: string }>();
+  const doc = await env.DB.prepare("SELECT doc_type, title, data FROM documents WHERE id = ?").bind(documentId).first<{ doc_type: string; title: string; data: string }>();
+  return {
+    status: s.status, completed_at: s.completed_at, doc_hash: s.doc_hash, unchanged: !!doc && (await fingerprint(doc)) === s.doc_hash,
+    consent: CONSENT_TEXT, signatures: sigs.results.map((r) => ({ role: r.role, name: r.name, signed_at: r.signed_at })),
+  };
+}
+
 function signedBlock(info: Awaited<ReturnType<typeof signingInfo>>): { html: string; text: string } {
   const rows = info.signatures.map((s) => ({ who: (s.role === "tenant" ? "Tenant" : "Landlord") + ": " + s.name + " (" + s.email + ")", at: "Signed " + when(s.signed_at) + (s.ip ? " from IP " + s.ip : "") }));
   return {

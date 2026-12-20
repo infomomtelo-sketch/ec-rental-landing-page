@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex, nofollow" />
+  <meta name="referrer" content="no-referrer" />
+  <link rel="icon" href="/favicon.ico" sizes="any" />
+  <link rel="icon" href="/brand/ec-rental-icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+  <meta name="theme-color" content="#1a5632" />
+  <title>Shared document — EC Rental PM</title>
+  <link rel="stylesheet" href="/css/documents.css" />
+  <style>
+    body { margin: 0; background: #e5e7eb; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+    .bar { position: sticky; top: 0; z-index: 2; display: flex; gap: 0.5rem; align-items: center; justify-content: space-between; flex-wrap: wrap; padding: 0.6rem 16px; background: #1a5632; color: #fff; }
+    .bar .who { font-size: 0.9rem; overflow-wrap: anywhere; flex: 1 1 12rem; }
+    .bar .actions { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+    .bar button { background: #c9a227; color: #1a1a1a; border: 0; border-radius: 8px; padding: 0.55rem 1rem; font: inherit; font-size: 0.9rem; font-weight: 600; cursor: pointer; }
+    .bar button:disabled { opacity: 0.6; cursor: default; }
+    .page { background: #fff; max-width: 8.5in; margin: 1rem auto 1rem; box-shadow: 0 2px 10px rgba(0,0,0,0.15); }
+    .msg { max-width: 36rem; margin: 3rem auto; padding: 0 16px; text-align: center; color: #374151; }
+    .note { max-width: 8.5in; margin: 1rem auto 0; padding: 0.75rem 1rem; border-radius: 10px; background: #fdf3d0; color: #4a3800; font-size: 0.95rem; box-sizing: border-box; }
+    .note a { color: inherit; font-weight: 600; }
+    .foot { max-width: 8.5in; margin: 0 auto 2rem; padding: 0 16px; box-sizing: border-box; color: #4b5563; font-size: 0.8rem; text-align: center; }
+    @media print { body { background: #fff; } .bar, .note, .foot { display: none; } .page { box-shadow: none; margin: 0; max-width: none; } }
+  </style>
+</head>
+<body>
+  <div class="bar" id="bar" style="display:none"><span class="who" id="who"></span><span class="actions"><button type="button" id="printBtn">Print</button><button type="button" id="pdfBtn">Download PDF</button></span></div>
+  <div id="out"><p class="msg">Loading...</p></div>
+  <script src="/js/doc-templates.js"></script>
+  <script src="/js/doc-pdf.js"></script>
+  <script>
+    (function() {
+      var out = document.getElementById('out'), esc = ECDocs.esc;
+      var secret = location.pathname.split('/').pop();
+      function show(text) { out.innerHTML = '<p class="msg">' + esc(text) + '</p>'; }
+      if (!/^[A-Za-z0-9_-]{43}$/.test(secret)) return show('This link isn\'t complete. Ask the sender for a new one.');
+      fetch('/api/shared/' + secret, { cache: 'no-store' }).then(function(r) {
+        return r.json().catch(function() { return {}; }).then(function(d) { if (!r.ok) throw new Error(d.error || 'Could not open this document. Please try again.'); return d; });
+      }).then(function(d) {
+        document.title = d.title + ' — EC Rental PM';
+        document.getElementById('who').textContent = d.title + ' · from ' + d.from;
+        document.getElementById('bar').style.display = 'flex';
+        var sig = d.signing ? ECDocs.signatureBlock(d.signing) : '';
+        var until = new Date(d.expires_at).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
+        var note = d.signing && d.signing.status !== 'completed'
+          ? '<div class="note">This document is out for signature. This copy is view-only. If you are the tenant, <a href="/tenant">sign in to your tenant portal</a> to sign it.</div>' : '';
+        out.innerHTML = note + '<div class="page">' + ECDocs.render(d.doc_type, d.data) + sig + '</div>' +
+          '<p class="foot">View-only copy sent by ' + esc(d.from) + ' through EC Rental PM. This link works until ' + esc(until) + '. A copy of a notice sent this way may not count as official delivery of that notice.</p>';
+        document.getElementById('printBtn').addEventListener('click', function() { try { window.print(); } catch (e) { alert('This browser can\'t print from here. Use Download PDF.'); } });
+        var pdf = document.getElementById('pdfBtn');
+        pdf.addEventListener('click', function() {
+          var label = pdf.textContent; pdf.disabled = true; pdf.textContent = 'Making PDF...';
+          ECPdf.fromHtml(out.querySelector('.page').innerHTML, d.title).catch(function(e) { alert(e.message || 'Could not make the PDF.'); }).then(function() { pdf.disabled = false; pdf.textContent = label; });
+        });
+      }).catch(function(err) { show(err.message); });
+    })();
+  </script>
+</body>
+</html>

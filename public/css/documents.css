@@ -34,3 +34,39 @@
   .ecdoc { padding: 0; max-width: none; }
   .ecdoc h3 { break-after: avoid; }
 }
+
+/* Signature record under a signed document (private link page and PDF). */
+.esig { border-top: 2px solid #111; }
+.esig .sig-row { border: 1px solid #999; padding: 0.6em 0.8em; margin: 0 0 0.8em; break-inside: avoid; }
+.esig .sig-name { font-family: "Segoe Script", "Brush Script MT", "Snell Roundhand", cursive; font-size: 1.6rem; color: #0f2a6b; min-height: 2.2rem; }
+.esig .meta { font-size: 9pt; color: #444; }
+
+/* PDF download: the document is drawn at letter width, and the PDF's own margins replace the page padding. */
+.pdf-root .ecdoc { padding: 0; max-width: none; margin: 0; }
+
+/* Dashboard: save/print confirmation and the "Send a copy" panel. */
+.doc-toast { position: fixed; left: 50%; bottom: 5.5rem; transform: translateX(-50%); z-index: 2000; max-width: min(92vw, 28rem); padding: 0.75rem 1.1rem; border-radius: 10px; font-size: 0.95rem; font-weight: 600; line-height: 1.35; box-shadow: 0 8px 24px rgba(0,0,0,0.25); background: #14532d; color: #fff; overflow-wrap: anywhere; }
+.doc-toast.err { background: #991b1b; }
+.doc-send label { display: block; font-weight: 600; font-size: 0.85rem; margin-bottom: 0.3rem; }
+.doc-link-row { display: flex; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 0.6rem; }
+.doc-link-row input { flex: 1; min-width: 0; padding: 0.55rem; border: 1px solid #d1d5db; border-radius: 8px; font: inherit; font-size: 0.85rem; background: #f9fafb; }
+.doc-send-row { display: flex; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 0.6rem; }
+.doc-send-row .btn { text-decoration: none; box-sizing: border-box; min-height: 2.4rem; display: inline-flex; align-items: center; justify-content: center; font-family: inherit; font-size: 0.9rem; }
+.doc-email-box { margin: 0.4rem 0 0.7rem; padding: 0.75rem; background: #f3f4f6; border-radius: 10px; }
+.doc-email-box input, .doc-email-box textarea { display: block; width: 100%; box-sizing: border-box; margin-bottom: 0.5rem; padding: 0.55rem; border: 1px solid #d1d5db; border-radius: 8px; font: inherit; font-size: 1rem; }
+.doc-legal { margin: 0 0 0.7rem; padding: 0.6rem 0.8rem; border-radius: 8px; background: #fdf3d0; color: #4a3800; font-size: 0.85rem; }
+
+/* "Print or save PDF" from the dashboard prints just the preview of the open document. */
+@media print {
+  body.print-doc > *:not(#dashboardView) { display: none !important; }
+  body.print-doc .sidebar, body.print-doc .sidebar-backdrop, body.print-doc .mobile-toggle, body.print-doc .mobile-brand, body.print-doc .tello-fab, body.print-doc .tello-panel, body.print-doc .doc-toast { display: none !important; }
+  body.print-doc .main { margin: 0 !important; padding: 0 !important; min-height: 0; }
+  body.print-doc .page { display: none !important; }
+  body.print-doc #page-documents { display: block !important; }
+  body.print-doc #page-documents .main-header, body.print-doc #page-documents .data-card:not(#docEditor) { display: none !important; }
+  body.print-doc #docEditor { display: block !important; padding: 0 !important; border: 0 !important; box-shadow: none !important; background: #fff; overflow: visible !important; }
+  body.print-doc #docEditor .data-card-header, body.print-doc #docEditor .doc-note, body.print-doc #docEditor .doc-warn, body.print-doc #docEditor .doc-form, body.print-doc #docEditor .doc-preview-label { display: none !important; }
+  body.print-doc .doc-layout { display: block !important; }
+  body.print-doc .doc-preview .ecdoc { margin: 0 !important; box-shadow: none !important; font-size: 11.5pt !important; padding: 0 !important; max-width: none !important; }
+  body.print-doc .doc-preview { position: static !important; max-height: none !important; overflow: visible !important; border: 0 !important; padding: 0 !important; background: #fff !important; }
+}
