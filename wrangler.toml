@@ -64,6 +64,8 @@ HUB_DAILY_CENTS = "500"
 BIZ_DAILY_CENTS = "1000"
 # Everything else that writes with AI (EC Rental dashboard chat, listings, inspections summaries, renter chat, video scripts) also uses Claude Sonnet 5.5 first, with a $15 a day budget, then Workers AI.
 APP_DAILY_CENTS = "1500"
+# Inspection photos are read by Claude Haiku 5.5, with their own $5 a day budget. Past it, photos are saved but not read.
+PHOTO_DAILY_CENTS = "500"
 
 # Per-IP/per-email limits for login, signup and password reset.
 [[ratelimits]]

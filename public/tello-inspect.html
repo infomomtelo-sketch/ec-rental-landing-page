@@ -172,8 +172,8 @@
       <h2>Suggestions for Accurate AI Results</h2>
       <p>Because AI photo analysis relies heavily on lighting, framing, and clear context, a few simple habits improve report accuracy.</p>
       <div class="steps">
-        <div><b>Match Your Move-In Angles</b>Take photos from the exact same corners and distances during move-in and move-out so Tello's comparison engine can spot subtle changes easily.</div>
-        <div><b>Narrate Functional Checks</b>Photos cannot show water pressure, slow drains, or wobbly handles on their own. State aloud when a faucet drips, a toilet rocks, or an appliance hums so Tello includes it in the written report.</div>
+        <div><b>Match Your Move-In Angles</b>Take photos from the same corners and distances at move-in and move-out, so you can compare them side by side.</div>
+        <div><b>Write Down Functional Checks</b>Photos cannot show water pressure, slow drains or wobbly handles. Put a dripping faucet, a rocking toilet or a humming appliance in your comment so it is in the report.</div>
         <div><b>Use Bright, Even Lighting</b>Turn on all overhead lights and open blinds before snapping photos to prevent shadows from looking like water stains or wall scuffs.</div>
         <div><b>Pair Wide Shots with Close-Ups</b>Start each room with a wide corner shot for spatial context, then take tight close-ups of high-wear fixtures like faucets, locks, and appliances.</div>
       </div>
@@ -218,7 +218,7 @@
             <p class="muted small">Your photos and answers are kept on the server. This link reopens this same inspection.</p>
           </div>
         </div>
-        <div class="progressbar"><span id="progressLine" class="grow">0 of 0 categories done · 0 of 40 photos</span><button type="button" class="ghost-btn" id="continueBtn">Continue</button></div>
+        <div class="progressbar"><span id="progressLine" class="grow">0 of 0 categories done · 0 photos</span><button type="button" class="ghost-btn" id="continueBtn">Continue</button></div>
         <div id="telloFeed" class="feed"><div class="feed-line"><span class="dot"></span><span>Hi, I'm Tello — I'll read each photo as you take it, and tell you what I see.</span></div></div>
         <button type="button" class="hear-toggle" id="hearToggle" aria-pressed="false" title="Hear Tello read each photo aloud">🔊 Hear Tello: off</button>
         <div id="checklist"></div>
@@ -250,7 +250,8 @@
     var ROOMS = ['Exterior front', 'Exterior back', 'Entry', 'Living room', 'Dining room', 'Kitchen', 'Hallway', 'Primary bedroom', 'Bedroom 2', 'Bedroom 3', 'Primary bathroom', 'Bathroom 2', 'Laundry', 'Garage', 'Yard', 'Roof', 'HVAC / water heater', 'Other'];
     var DEFAULT_ROOMS = ['Living room', 'Kitchen', 'Primary bedroom', 'Primary bathroom'];
     var TYPES = { move_in: 'Move-in', move_out: 'Move-out', routine: 'Routine' };
-    var MAX_PHOTOS = 40;
+    // Same rule as photoCap() in src/remote-inspections.ts: two per category in the picked rooms, never under 40.
+    function maxPhotos() { var n = sections().reduce(function(t, s) { return s.room === 'Detectors' ? t : t + s.cats.length; }, 0); return Math.min(300, Math.max(40, n * 2)); }
     var COMMENT_MAX = 120;
 
     // Shot list: every room is a dropdown of categories. Every room carries
@@ -392,7 +393,7 @@
     // and the person's comment.
     function showReport(d) {
       state.lastReport = d;
-      var i = d.inspection, cls = i.overall === 'Good' ? 'o-good' : i.overall === 'Fair' ? 'o-fair' : 'o-attn';
+      var i = d.inspection, cls = i.overall === 'Good' ? 'o-good' : i.overall === 'Fair' ? 'o-fair' : i.overall === 'Not rated' ? '' : 'o-attn';
       var repairs = d.items.filter(function(x) { return x.repair_needed; });
       $('intro').hidden = true; $('startForm').hidden = true; $('photosStep').hidden = true;
       var r = $('report'); r.hidden = false;
@@ -722,7 +723,7 @@
         var done = sec.cats.filter(function(c) { return catDone(sec.room, c); }).length;
         var all = sec.cats.length;
         return '<div class="ck-room' + (done === all ? ' done' : '') + '"><strong>' + esc(sec.label) + (done === all ? ' ✓' : '') + '</strong><ul><li>' + done + ' of ' + all + ' categories done</li></ul></div>';
-      }).join('') + '</div><p class="muted small">Photos: ' + state.items.length + ' of ' + MAX_PHOTOS + '.</p>';
+      }).join('') + '</div><p class="muted small">Photos: ' + state.items.length + ' of ' + maxPhotos() + '.</p>';
     }
     var CAM_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>';
     function catCardHtml(room, cat) {
@@ -786,7 +787,7 @@
       sections().forEach(function(sec) {
         sec.cats.forEach(function(c) { total++; if (catDone(sec.room, c)) done++; });
       });
-      el.textContent = done + ' of ' + total + ' categories done · ' + state.items.length + ' of ' + MAX_PHOTOS + ' photos';
+      el.textContent = done + ' of ' + total + ' categories done · ' + state.items.length + ' of ' + maxPhotos() + ' photos';
     }
     function nextPhotoCat() {
       var secs = sections(), s, c;
@@ -1015,7 +1016,8 @@
         state.items.push(r.item);
         var it = r.item;
         var where = room + (category ? ' · ' + catLabel(room, category) : '');
-        if (it.repair_needed) telloSay('I spotted something in this photo: ' + (it.repair_item || 'repair needed') + '. Add another angle of it in ' + where + ' before the report can be sent.', true);
+        if (!it.condition && !it.notes) telloSay(where + ' \u2014 the photo is saved, but I could not read it.', true);
+        else if (it.repair_needed) telloSay('I spotted something in this photo: ' + (it.repair_item || 'repair needed') + '. Add another angle of it in ' + where + ' before the report can be sent.', true);
         else { var msg = where + ' \u2014 ' + (it.condition || 'looked over'); if (it.notes) msg += '. ' + it.notes; telloSay(msg); }
         markSaved();
       }).catch(function(err) { alert(err.message); }).then(function() {
