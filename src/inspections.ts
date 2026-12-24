@@ -68,7 +68,13 @@ export async function readPhoto(env: { AI: Ai }, room: string, type: string, byt
   }
 }
 
+/** A photo the vision model could not read has no rating and no flag. Never report such a set as fine. */
+export function unreadCount(items: { condition: string; notes: string; repair_needed: number }[]): number {
+  return items.filter((i) => !i.condition && !i.notes && !i.repair_needed).length;
+}
+
 export function overallFrom(items: { condition: string; repair_needed: number }[]): string {
+  if (!items.some((i) => i.condition || i.repair_needed)) return "Not rated";
   const repairs = items.filter((i) => i.repair_needed).length;
   if (items.some((i) => i.condition === "damaged") || repairs > 2) return "Needs Attention";
   if (repairs > 0 || items.some((i) => i.condition === "poor")) return "Fair";
@@ -264,7 +270,9 @@ export async function handleInspectionRoutes(request: Request, env: InspectionEn
     const overall = overallFrom(all);
     const repairs = all.filter((i) => i.repair_needed).length;
     let summary = `Inspected ${new Set(all.map((i) => i.room_area)).size} areas with ${all.length} photos. ${repairs} item${repairs === 1 ? "" : "s"} need repair. Overall: ${overall}.`;
-    try {
+    const unread = unreadCount(all);
+    if (unread === all.length) summary = `The AI could not read ${all.length === 1 ? "the photo" : `any of the ${all.length} photos`}, so this inspection is not rated. Review the photos yourself.`;
+    if (unread < all.length) try {
       const out = await textRun(env, { messages: [
         { role: "system", content: "You write short, factual rental inspection summaries for a property manager in California. Don't describe people." },
         { role: "user", content: `Summarize this ${typeLabel(type)} inspection of ${insp.property_address} in 2 to 4 plain sentences: overall condition, the main problems by room, and what to fix first. Use only these notes:\n${roomLines(all)}` },
@@ -272,9 +280,10 @@ export async function handleInspectionRoutes(request: Request, env: InspectionEn
       const text = clean(aiText(out));
       if (text) summary = text.slice(0, 1500);
     } catch (err) { console.error("[inspection-summary]", err); }
+    if (unread && unread < all.length) summary += `\n\nNote: the AI could not read ${unread} of ${all.length} photos. Review those yourself.`;
 
     let comparison: unknown[] = [];
-    if (type === "move_out" && details?.compare_to) {
+    if (type === "move_out" && details?.compare_to && !unread) {
       const before = (await env.DB.prepare("SELECT * FROM inspection_items WHERE inspection_id = ? ORDER BY room_area, id").bind(details.compare_to).all<ItemRow>()).results;
       const legacyBefore = before.length ? [] : (await env.DB.prepare("SELECT room_area, ai_condition, ai_recommendation FROM inspection_photos WHERE inspection_id = ?").bind(details.compare_to).all<{ room_area: string; ai_condition: string; ai_recommendation: string }>()).results;
       const beforeText = before.length ? roomLines(before) : legacyBefore.map((p) => `${p.room_area}:\n  - ${p.ai_condition} ${p.ai_recommendation}`).join("\n");

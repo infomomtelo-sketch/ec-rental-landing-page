@@ -11,7 +11,7 @@
  * the category's photos, what Tello saw in each, and the person's comment.
  */
 import { aiText, clean, MODEL } from "./ai-assist";
-import { readPhoto, overallFrom, typeLabel } from "./inspections";
+import { readPhoto, overallFrom, unreadCount, typeLabel } from "./inspections";
 import { textRun } from "./ai-text";
 
 type Notify = (to: string, subject: string, html: string, text: string) => Promise<unknown>;
@@ -24,7 +24,8 @@ const TYPES = ["move_in", "move_out", "routine"];
 const ROOMS = ["Exterior front", "Exterior back", "Entry", "Living room", "Dining room", "Kitchen", "Hallway", "Primary bedroom", "Bedroom 2", "Bedroom 3", "Primary bathroom", "Bathroom 2", "Laundry", "Garage", "Yard", "Roof", "HVAC / water heater"];
 const PHOTO_TYPES: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
 const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
-const MAX_PHOTOS = 40;
+const MIN_PHOTO_CAP = 40;
+const MAX_PHOTO_CAP = 300;
 const COMMENT_MAX = 120;
 const FLOOR_TYPES = ["carpet", "tile", "wood"];
 
@@ -119,6 +120,12 @@ function sectionRoom(room: string): string {
   if (t.id === "exterior") return "Exterior";
   if (t.id === "systems") return "Systems";
   return room;
+}
+
+/** The photo limit follows the shot list: two per category in the picked rooms, so a report can always be finished. */
+function photoCap(rooms: string[]): number {
+  const cats = Array.from(new Set(rooms.map(sectionRoom))).reduce((n, r) => n + templateForRoom(r).cats.length, 0);
+  return Math.min(MAX_PHOTO_CAP, Math.max(MIN_PHOTO_CAP, cats * 2));
 }
 
 function findCategory(room: string, key: string): ShotCategory | null {
@@ -347,7 +354,8 @@ export async function handleRemoteInspections(request: Request, env: RemoteEnv, 
     const bytes = await request.arrayBuffer();
     if (bytes.byteLength === 0 || bytes.byteLength > MAX_PHOTO_BYTES) return json({ error: "Each photo must be under 5 MB." }, 400);
     const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM remote_inspection_items WHERE inspection_id = ?").bind(insp.id).first<{ n: number }>();
-    if (count && count.n >= MAX_PHOTOS) return json({ error: `You can add up to ${MAX_PHOTOS} photos.` }, 400);
+    const cap = photoCap(await requiredRooms(env, insp.id));
+    if (count && count.n >= cap) return json({ error: `You can add up to ${cap} photos.` }, 400);
     const key = `remote-inspections/${insp.id}/${crypto.randomUUID()}.${ext}`;
     await env.PHOTOS.put(key, bytes, { httpMetadata: { contentType } });
     const ai = await readPhoto(env, room, insp.type, bytes);
@@ -516,7 +524,7 @@ export async function handleRemoteInspections(request: Request, env: RemoteEnv, 
     const moveOutNote = insp.type === "move_out"
       ? " This is a move-out check with no move-in baseline attached, so describe move-out condition only — do not invent a comparison."
       : "";
-    try {
+    if (unreadCount(all) < all.length) try {
       const out = await textRun(env, { messages: [
         { role: "system", content: "You write short, plain, factual home condition summaries from photo notes. Only use the notes given. Name the specific thing you see in each photo — a stain, a crack, a broken part — never a generic verdict. Include the person's own comment for each category. Don't describe people. This is an AI photo review, not a licensed home inspection, so don't claim anything the photos can't show." },
         { role: "user", content: `Summarize this ${typeLabel(insp.type)} photo review for a ${ROLES[insp.role] || "reader"} in 3 to 5 sentences: the overall condition, the main issues by room and category, and what to look at first.${moveOutNote}\n\n${notes}` },
@@ -526,6 +534,9 @@ export async function handleRemoteInspections(request: Request, env: RemoteEnv, 
     } catch (err) { console.error("[remote-inspection-summary]", err); }
     const removedRow = await env.DB.prepare("SELECT COUNT(*) AS n FROM remote_inspection_deleted WHERE inspection_id = ?").bind(insp.id).first<{ n: number }>();
     const removedCount = removedRow ? removedRow.n : 0;
+    const unread = unreadCount(all);
+    if (unread === all.length) summary = `The AI could not read ${all.length === 1 ? "the photo" : `any of the ${all.length} photos`}, so this report is not rated. Your photos and comments are saved in it.`;
+    else if (unread) summary += `\n\nNote: the AI could not read ${unread} of ${all.length} photos.`;
     if (removedCount > 0) summary += `\n\nNote: ${removedCount} photo${removedCount === 1 ? "" : "s"} ${removedCount === 1 ? "was" : "were"} removed before this report was finished.`;
 
     const now = new Date().toISOString();
