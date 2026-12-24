@@ -1,15 +1,17 @@
 /**
  * Inspections (v2): move-in, move-out, routine and annual inspections built room by room from photos.
- * Each photo is saved privately in R2 and read by the vision model, which pre-fills a condition rating
+ * Each photo is saved privately in R2 and read by Claude (Haiku), which pre-fills a condition rating
  * and notes that the inspector can correct. Finishing writes a short summary; a move-out can be compared
  * with the property's move-in to draft which changes look like wear and tear and which look like damage.
  * Repairs can be turned into maintenance requests. Inspection photos are never served publicly.
  */
 import { aiText, clean, MODEL } from "./ai-assist";
 import { textRun } from "./ai-text";
+import { fetchWithTimeout } from "./outbound";
 import { handleInspectionAuditRoutes, assertFinalizable } from "./inspection-audit-routes";
 
-interface InspectionEnv { AI: Ai; DB: D1Database; PHOTOS?: R2Bucket; }
+interface PhotoEnv { DB: D1Database; ANTHROPIC_API_KEY?: string; ANTHROPIC_BASE_URL?: string; PHOTO_DAILY_CENTS?: string; }
+interface InspectionEnv extends PhotoEnv { AI: Ai; PHOTOS?: R2Bucket; }
 interface InspectionRow { id: number; property_id: number; inspector_name: string; inspection_date: string; overall_condition: string; summary: string; status: string; created_at: string; property_address: string; organization_id?: number | null; }
 interface ItemRow { id: number; inspection_id: number; room_area: string; r2_key: string; condition: string; notes: string; repair_needed: number; repair_item: string; maintenance_id: number | null; created_at: string; }
 interface DetailsRow { inspection_id: number; type: string; compare_to: number | null; comparison: string; }
@@ -20,7 +22,9 @@ async function loadReport(env: InspectionEnv, inspectionId: number): Promise<Rep
   return env.DB.prepare("SELECT * FROM inspection_reports WHERE inspection_id = ?").bind(inspectionId).first<ReportRow>();
 }
 
-const VISION_MODEL = "@cf/meta/llama-3.2-11b-vision-instruct";
+const PHOTO_MODEL = "claude-haiku-5-5";
+/** Haiku 5.5 list price, in cents per token ($0.10 in and $0.50 out per million). */
+const PHOTO_IN_CENTS = 0.10 * 100 / 1e6, PHOTO_OUT_CENTS = 0.50 * 100 / 1e6;
 const WHISPER_MODEL = "@cf/openai/whisper";
 const MAX_VOICE_BYTES = 2 * 1024 * 1024;
 export const INSPECTION_TYPES = ["move_in", "move_out", "routine", "annual"];
@@ -46,8 +50,42 @@ async function ownedInspection(env: InspectionEnv, userId: number, id: number): 
   return env.DB.prepare("SELECT i.*, p.address AS property_address FROM inspections i JOIN properties p ON i.property_id = p.id WHERE i.id = ? AND p.user_id = ?").bind(id, userId).first<InspectionRow>();
 }
 
-/** Reads one photo with the vision model. Never throws: a failed read leaves the fields for the inspector. */
-export async function readPhoto(env: { AI: Ai }, room: string, type: string, bytes: ArrayBuffer): Promise<{ condition: string; notes: string; repair_needed: number; repair_item: string }> {
+function base64(bytes: Uint8Array): string {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+/** Sends one photo to Claude. Returns "" when there is no key, today's photo budget is used up, or the call fails.
+ *  Photo spend is counted apart from chat (hub_spend day "photo-<date>", PHOTO_DAILY_CENTS, default 500 = $5),
+ *  so free Tello Inspect uploads can't use up the chat budget or run up an open-ended bill. */
+async function askClaude(env: PhotoEnv, prompt: string, bytes: ArrayBuffer): Promise<string> {
+  if (!env.ANTHROPIC_API_KEY) return "";
+  const day = "photo-" + new Date().toISOString().slice(0, 10);
+  const cap = Number(env.PHOTO_DAILY_CENTS || 500);
+  const spent = await env.DB.prepare("SELECT usd_cents FROM hub_spend WHERE day = ?").bind(day).first<{ usd_cents: number }>().catch(() => null);
+  if ((spent?.usd_cents ?? 0) >= cap) { console.error("[inspection-photo] daily photo budget reached"); return ""; }
+  const u8 = new Uint8Array(bytes);
+  const media = u8[0] === 0x89 ? "image/png" : u8[0] === 0x52 ? "image/webp" : "image/jpeg";
+  const res = await fetchWithTimeout((env.ANTHROPIC_BASE_URL || "https://api.anthropic.com") + "/v1/messages", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-api-key": env.ANTHROPIC_API_KEY, "anthropic-version": "2023-06-01" },
+    body: JSON.stringify({ model: PHOTO_MODEL, max_tokens: 400, thinking: { type: "disabled" }, messages: [{ role: "user", content: [
+      { type: "image", source: { type: "base64", media_type: media, data: base64(u8) } },
+      { type: "text", text: prompt },
+    ] }] }),
+  });
+  if (!res.ok) { console.error("[inspection-photo]", res.status, (await res.text()).slice(0, 300)); return ""; }
+  const data = await res.json() as { stop_reason?: string; content?: { type: string; text?: string }[]; usage?: { input_tokens?: number; output_tokens?: number } };
+  const input = data.usage?.input_tokens ?? 0, output = data.usage?.output_tokens ?? 0;
+  await env.DB.prepare("INSERT INTO hub_spend (day, input_tokens, output_tokens, searches, usd_cents) VALUES (?, ?, ?, 0, ?) ON CONFLICT(day) DO UPDATE SET input_tokens = input_tokens + excluded.input_tokens, output_tokens = output_tokens + excluded.output_tokens, usd_cents = usd_cents + excluded.usd_cents")
+    .bind(day, input, output, input * PHOTO_IN_CENTS + output * PHOTO_OUT_CENTS).run().catch((err) => console.error("[inspection-photo spend]", err));
+  if (data.stop_reason === "refusal") return "";
+  return (data.content || []).filter((b) => b.type === "text").map((b) => b.text || "").join("").trim();
+}
+
+/** Reads one photo with Claude. Never throws: a failed read leaves the fields for the inspector. */
+export async function readPhoto(env: PhotoEnv, room: string, type: string, bytes: ArrayBuffer): Promise<{ condition: string; notes: string; repair_needed: number; repair_item: string }> {
   const prompt = [
     `This photo is from the ${room} during a ${typeLabel(type)} inspection of a rental home.`,
     "Describe only what is visible, objectively, like a home inspector writing a condition report: walls, floors, ceiling, fixtures, appliances, windows, doors. Note specific marks, stains, holes, cracks, leaks, missing or broken parts and their location. Don't guess at causes or things you can't see, and don't describe people.",
@@ -55,8 +93,7 @@ export async function readPhoto(env: { AI: Ai }, room: string, type: string, byt
     "good = clean and working; fair = normal wear; poor = worn out or dirty enough to need attention; damaged = broken, holes, leaks or other damage.",
   ].join("\n");
   try {
-    const out = await env.AI.run(VISION_MODEL as Parameters<Ai["run"]>[0], { messages: [{ role: "user", content: prompt }], image: Array.from(new Uint8Array(bytes)), max_tokens: 300 } as never);
-    const text = aiText(out);
+    const text = await askClaude(env, prompt, bytes);
     const p = parseJson<{ condition?: unknown; notes?: unknown; repair_needed?: unknown; repair_item?: unknown }>(text, "{");
     if (!p) return { condition: "", notes: clean(text).slice(0, 600), repair_needed: 0, repair_item: "" };
     const condition = CONDITIONS.includes(str(p.condition).toLowerCase()) ? str(p.condition).toLowerCase() : "";
